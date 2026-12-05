@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Content.Shared.CMU14.Medical.Anatomy.BodyParts.Events;
 using Content.Shared.CMU14.Medical.Core;
 using Content.Shared.CMU14.Medical.Defibrillator;
+using Content.Shared.CMU14.Medical.Synth;
 using Content.Shared._RMC14.Damage;
 using Content.Shared._RMC14.Marines.Skills;
 using Content.Shared._RMC14.Repairable;
@@ -306,9 +307,10 @@ public sealed partial class SharedCMURoboticLimbSystem : EntitySystem
         PopupRepairFinish(args.User, ent.Owner, used, part, args.RepairKind);
     }
 
-    private TimeSpan GetRepairDelay(EntityUid user, EntityUid patient, CMURoboticLimbComponent robotic)
+    public TimeSpan GetRepairDelay(EntityUid user, EntityUid patient, CMURoboticLimbComponent robotic)
     {
-        var delay = user == patient ? robotic.SelfRepairTime : robotic.RepairTime;
+        var selfPenalty = user == patient && !HasComp<CMUNoSelfRepairPenaltyComponent>(user);
+        var delay = selfPenalty ? robotic.SelfRepairTime : robotic.RepairTime;
         var multiplier = _skills.GetSkillDelayMultiplier(user, robotic.RepairSkill);
         return TimeSpan.FromSeconds(delay.TotalSeconds * multiplier);
     }
@@ -569,22 +571,28 @@ public sealed partial class SharedCMURoboticLimbSystem : EntitySystem
     private string LimbName(EntityUid part)
     {
         if (!TryComp<BodyPartComponent>(part, out var bodyPart))
-            return "limb";
+            return Loc.GetString("cmu-robotic-limb-type-limb");
 
-        var type = bodyPart.PartType switch
+        var type = Loc.GetString(bodyPart.PartType switch
         {
-            BodyPartType.Arm => "arm",
-            BodyPartType.Hand => "hand",
-            BodyPartType.Leg => "leg",
-            BodyPartType.Foot => "foot",
-            _ => "limb",
-        };
-        return bodyPart.Symmetry switch
+            BodyPartType.Arm => "cmu-robotic-limb-type-arm",
+            BodyPartType.Hand => "cmu-robotic-limb-type-hand",
+            BodyPartType.Leg => "cmu-robotic-limb-type-leg",
+            BodyPartType.Foot => "cmu-robotic-limb-type-foot",
+            _ => "cmu-robotic-limb-type-limb",
+        });
+
+        var sideKey = bodyPart.Symmetry switch
         {
-            BodyPartSymmetry.Left => "left " + type,
-            BodyPartSymmetry.Right => "right " + type,
-            _ => type,
+            BodyPartSymmetry.Left => "cmu-robotic-limb-side-left",
+            BodyPartSymmetry.Right => "cmu-robotic-limb-side-right",
+            _ => null,
         };
+
+        if (sideKey == null)
+            return type;
+
+        return Loc.GetString("cmu-robotic-limb-sided", ("side", Loc.GetString(sideKey)), ("type", type));
     }
 }
 

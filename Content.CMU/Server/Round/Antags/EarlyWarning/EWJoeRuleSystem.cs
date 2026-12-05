@@ -2,7 +2,11 @@ using System.Linq;
 using Content.Server.Administration.Logs;
 using Content.Server.Antag;
 using Content.Server.CMU14.Round;
+using Content.Server.CMU14.Round.Antags.ColonyBounty;
+using Content.Server.CMU14.Spawning;
+using Content.Server.CMU14.Systems;
 using Content.Server.CMU14.Threats;
+using Content.Server.CMU14.Threats.Mobs.WorkingJoe.Hijack;
 using Content.Server.GameTicking.Rules;
 using Content.Server.Antag.Components;
 using Content.Server.Spawners.Components;
@@ -10,19 +14,33 @@ using Content.Server.Station.Systems;
 using Content.Shared.Station.Components;
 using Content.Shared.CCVar;
 using Content.Shared._RMC14.Armor;
+using Content.Shared._RMC14.Fireman;
+using Content.Shared._RMC14.Pulling;
+using Content.Shared._RMC14.Marines.Skills;
 using Content.Shared._RMC14.Slow;
 using Content.Shared.Actions;
+using Content.Shared.Antag;
+using Content.Shared.CMU14.Combat.CQC;
+using Content.Shared.CMU14.Fireman;
+using Content.Shared.CMU14.Round.Antags.ColonyBounty;
 using Content.Shared.CMU14.Round.Antags.EarlyWarning;
 using Content.Shared.CMU14.Threats.GrandMachine;
+using Content.Shared.CMU14.Threats.Mobs.WorkingJoe.Hijack;
 using Content.Shared.Database;
 using Content.Shared.GameTicking.Components;
 using Content.Shared.Inventory;
 using Content.Shared.Mind;
+using Content.Shared.Humanoid;
+using Content.Shared.Mobs.Components;
+using Content.Shared.Mobs.Systems;
 using Content.Shared.Movement.Systems;
+using Content.Shared.Paper;
+using Content.Shared._RMC14.Synth;
 using Content.Shared.Roles;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Configuration;
 using Robust.Shared.Map;
+using Robust.Shared.Player;
 using Robust.Shared.Random;
 using Robust.Shared.Prototypes;
 
@@ -40,6 +58,12 @@ public sealed partial class EWJoeRuleComponent : Component
     /// </summary>
     [DataField]
     public bool HostOnPlanet;
+
+    /// <summary>
+    /// FLOW-07: an admin made this rule through "Make Early Warning Joe" while the ewjoemechanics switch was off.
+    /// </summary>
+    [DataField]
+    public bool AdminForced;
 }
 
 /// <summary>
@@ -49,6 +73,9 @@ public sealed partial class EWJoeRuleComponent : Component
 public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
 {
     [Dependency] private IAdminLogManager _adminLogger = default!;
+    [Dependency] private AntagSelectionSystem _antag = default!;
+    [Dependency] private CMUHijackedJoeSystem _hijack = default!;
+    [Dependency] private ISharedPlayerManager _player = default!;
     [Dependency] private EWJoeMessageSystem _messages = default!;
     [Dependency] private IComponentFactory _componentFactory = default!;
     [Dependency] private IPrototypeManager _proto = default!;
@@ -60,8 +87,13 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
     [Dependency] private AuRoundSystem _auRound = default!;
     [Dependency] private IConfigurationManager _cfg = default!;
     [Dependency] private IRobustRandom _random = default!;
+    [Dependency] private SkillsSystem _skills = default!;
     [Dependency] private SharedTransformSystem _transform = default!;
     [Dependency] private StationSystem _station = default!;
+    [Dependency] private CMUSafeSpawnSystem _safeSpawn = default!;
+    [Dependency] private FiremanCarrySystem _fireman = default!;
+    [Dependency] private MobStateSystem _mobState = default!;
+    [Dependency] private WantedSystem _wanted = default!;
 
     public const string AntagId = "EWJoe";
 
@@ -71,10 +103,55 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
 
     private static readonly ProtoId<JobPrototype> HostJob = "AU14JobColonyWorkingJoe";
 
+    /// <summary>The department faction whose jobs' spawn points can host a Distress Signal Joe (FLOW-01 tier 2).</summary>
+    private const string ColonistFaction = "colonist";
+
+    /// <summary>FLOW-01: tier 3 tries this many random planet tiles before giving up.</summary>
+    private const int RandomTileAttempts = 50;
+
     /// <summary>
     /// The admin switch (ewjoemechanics): off, the rules roll no Joe. Joes already in the round are untouched.
     /// </summary>
     public bool Enabled { get; private set; } = true;
+
+    /// <summary>Open <see cref="AdminOverride"/> scopes.</summary>
+    private int _adminOverride;
+
+    /// <summary>
+    /// FLOW-07: the switch, or an admin's "Make Early Warning Joe" in progress. The override bypasses only the
+    /// switch; the Grand Machine stand-down (D10) still applies.
+    /// </summary>
+    private bool Active => Enabled || _adminOverride > 0;
+
+    /// <summary>
+    /// FLOW-07: while the returned scope is open, a rule added or an antag selected ignores the ewjoemechanics
+    /// switch. The admin verb's whole chain (AddGameRule, then TryInitializeAntag) runs synchronously inside it.
+    /// </summary>
+    public IDisposable AdminOverride()
+    {
+        _adminOverride++;
+        return new AdminOverrideScope(this);
+    }
+
+    private sealed class AdminOverrideScope : IDisposable
+    {
+        private readonly EWJoeRuleSystem _system;
+        private bool _disposed;
+
+        public AdminOverrideScope(EWJoeRuleSystem system)
+        {
+            _system = system;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _system._adminOverride--;
+        }
+    }
 
     /// <summary>The Grand Machine threat prototype; the antag stands down when it is the round's threat.</summary>
     public const string GrandMachineThreatId = "GrandMachineThreat";
@@ -112,7 +189,7 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
     {
         base.Added(uid, component, gameRule, args);
 
-        if (!Enabled)
+        if (!Active)
         {
             _adminLogger.Add(LogType.AntagSelection, LogImpact.Low,
                 $"Early Warning Joe rule ended before selection: the antag is disabled (ewjoemechanics)");
@@ -122,8 +199,22 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
             return;
         }
 
+        // FLOW-07: an admin's "Make Early Warning Joe" while the switch is off
+        if (!Enabled)
+        {
+            component.AdminForced = true;
+            _adminLogger.Add(LogType.AntagSelection, LogImpact.Medium,
+                $"Early Warning Joe rule {ToPrettyString(uid):rule} added by an admin while the antag is disabled (ewjoemechanics)");
+        }
+
         if (!IsGrandMachineSelected())
             return;
+
+        if (_adminOverride > 0)
+        {
+            _adminLogger.Add(LogType.AntagSelection, LogImpact.Medium,
+                $"Admin-made Early Warning Joe refused: the Grand Machine threat is active");
+        }
 
         _adminLogger.Add(LogType.AntagSelection, LogImpact.Low,
             $"Early Warning Joe rule ended before selection: the Grand Machine threat is active");
@@ -131,45 +222,110 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         RemComp<AntagSelectionComponent>(uid);
     }
 
-    /// <summary>Where a Distress Signal rule's ghost-role colony Joe appears: on the planet, never on a ship.</summary>
+    /// <summary>
+    /// Where a Distress Signal rule's ghost-role colony Joe appears: on the planet, never on a ship. Every safe
+    /// spot is offered, so the engine's random pick has only valid options (FLOW-01); a spot another Joe
+    /// spawner already stands on is left out while any other is free, so two spawners spread out.
+    /// </summary>
     private void OnSelectLocation(Entity<EWJoeRuleComponent> ent, ref AntagSelectLocationEvent args)
     {
-        if (ent.Comp.HostOnPlanet && FindHostSpot(GameTicker.DefaultMap) is { } spot)
-            args.Coordinates.Add(spot);
+        if (!ent.Comp.HostOnPlanet)
+            return;
+
+        var spots = FindHostSpots(GameTicker.DefaultMap);
+        var free = spots.Where(spot => !HostSpawnerAt(spot)).ToList();
+        args.Coordinates.AddRange(free.Count > 0 ? free : spots);
+    }
+
+    /// <summary>Whether a Distress Signal Joe spawner already stands within a tile of <paramref name="spot"/>.</summary>
+    private bool HostSpawnerAt(MapCoordinates spot)
+    {
+        var spawners = EntityQueryEnumerator<GhostRoleAntagSpawnerComponent, TransformComponent>();
+        while (spawners.MoveNext(out var uid, out var antag, out var xform))
+        {
+            if (antag.Definition != DistressHostId || xform.MapID != spot.MapId)
+                continue;
+
+            if ((_transform.GetWorldPosition(xform) - spot.Position).Length() < 1f)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
-    /// A colony Working Joe spawn point on <paramref name="map"/>, or failing that any job or late-join spawn
-    /// point there, or failing that a random tile of the map's station; null when there is none of those.
+    /// One safe host spot on <paramref name="map"/>, picked at random from <see cref="FindHostSpots"/>; null
+    /// when there is none.
     /// </summary>
     public MapCoordinates? FindHostSpot(MapId map)
     {
+        var spots = FindHostSpots(map);
+        return spots.Count > 0 ? (MapCoordinates?) _random.Pick(spots) : null;
+    }
+
+    /// <summary>
+    /// FLOW-01: every safe colony Working Joe spawn point on <paramref name="map"/>; failing that, every safe
+    /// colonist job or late-join spawn point on the map's station grids; failing that, one safe random tile of
+    /// the map's station (<see cref="RandomTileAttempts"/> tries). Every candidate passes
+    /// the <see cref="CMUSafeSpawnSystem"/> check. Empty when nothing is safe.
+    /// </summary>
+    public List<MapCoordinates> FindHostSpots(MapId map)
+    {
         var joes = new List<MapCoordinates>();
-        var others = new List<MapCoordinates>();
+        var colonists = new List<MapCoordinates>();
+
+        StationDataComponent? data = null;
+        var stationUid = _station.GetStationInMap(map);
+        if (stationUid is { } station)
+            TryComp(station, out data);
+
+        var colonistJobs = ColonistJobs();
         var query = EntityQueryEnumerator<SpawnPointComponent, TransformComponent>();
         while (query.MoveNext(out var uid, out var spawn, out var xform))
         {
             if (xform.MapID != map || spawn.SpawnType == SpawnPointType.Observer)
                 continue;
 
-            (spawn.Job == HostJob ? joes : others).Add(_transform.GetMapCoordinates(uid, xform));
+            List<MapCoordinates> tier;
+            if (spawn.Job == HostJob)
+                tier = joes;
+            else if (data != null
+                     && xform.GridUid is { } grid
+                     && _station.GetOwningStation(grid) == stationUid
+                     && (spawn.SpawnType == SpawnPointType.LateJoin
+                         || spawn.Job is { } job && colonistJobs.Contains(job)))
+                tier = colonists;
+            else
+                continue;
+
+            if (_safeSpawn.IsSafeSpawnTile(xform.Coordinates))
+                tier.Add(_transform.GetMapCoordinates(uid, xform));
         }
 
         if (joes.Count > 0)
-            return _random.Pick(joes);
+            return joes;
 
-        if (others.Count > 0)
-            return _random.Pick(others);
+        if (colonists.Count > 0)
+            return colonists;
 
-        // some planets have no player spawn points at all: any floor tile of the planet's station will do
-        if (_station.GetStationInMap(map) is { } station
-            && TryComp(station, out StationDataComponent? data)
-            && TryFindRandomTileOnStation((station, data), out _, out _, out var coords))
+        // some planets have no usable player spawn points at all: any safe floor tile of the planet's station
+        if (data != null && _safeSpawn.TryFindSafeTile(data.Grids, RandomTileAttempts, out var coords))
+            return new List<MapCoordinates> { _transform.ToMapCoordinates(coords) };
+
+        return new List<MapCoordinates>();
+    }
+
+    /// <summary>Every job of a department whose faction is the colonists'.</summary>
+    private HashSet<ProtoId<JobPrototype>> ColonistJobs()
+    {
+        var jobs = new HashSet<ProtoId<JobPrototype>>();
+        foreach (var department in _proto.EnumeratePrototypes<DepartmentPrototype>())
         {
-            return _transform.ToMapCoordinates(coords);
+            if (department.Faction == ColonistFaction)
+                jobs.UnionWith(department.Roles);
         }
 
-        return null;
+        return jobs;
     }
 
     private void OnAntagSelected(Entity<EWJoeRuleComponent> ent, ref AfterAntagEntitySelectedEvent args)
@@ -179,8 +335,8 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
 
         var joe = args.EntityUid;
 
-        // a rule that selects while the antag is switched off makes nobody
-        if (!Enabled)
+        // a rule that selects while the antag is switched off makes nobody, unless an admin is making this one
+        if (!Active)
         {
             StandDown(joe);
             return;
@@ -190,8 +346,85 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         // Grand Machine was selected before this round's antag roll resolved
         if (IsGrandMachineSelected())
         {
+            if (_adminOverride > 0)
+            {
+                _adminLogger.Add(LogType.AntagSelection, LogImpact.Medium,
+                    $"Admin-made Early Warning Joe {ToPrettyString(joe):joe} stood down: the Grand Machine threat is active");
+            }
+
             StandDown(joe);
             return;
+        }
+
+        // FLOW-01 defence in depth: a Distress Signal host whose spawner stood somewhere unsafe moves to a safe
+        // spot. A player's own body (a rolled or admin-made Joe) is never moved.
+        if (ent.Comp.HostOnPlanet && !_safeSpawn.IsSafeSpawnTile(Transform(joe).Coordinates, joe))
+        {
+            if (FindHostSpot(GameTicker.DefaultMap) is { } safe)
+            {
+                _transform.SetMapCoordinates(joe, safe);
+                _adminLogger.Add(LogType.AntagSelection, LogImpact.Low,
+                    $"Early Warning Joe {ToPrettyString(joe):joe} took over on an unsafe tile and was moved to {safe.ToString()}");
+            }
+            else
+            {
+                _adminLogger.Add(LogType.AntagSelection, LogImpact.Medium,
+                    $"Early Warning Joe {ToPrettyString(joe):joe} took over on an unsafe tile and no safe spot was found");
+            }
+        }
+
+        SetUpJoe(joe, 0, _adminOverride > 0 ? EWJoeSource.Admin : EWJoeSource.Rolled);
+
+        _adminLogger.Add(LogType.AntagSelection, LogImpact.High,
+            $"Early Warning Joe selected: {ToPrettyString(joe):joe}");
+    }
+
+    /// <summary>
+    /// Turns a Working Joes shipment body into an Early Warning Joe at <paramref name="startingLevel"/>. It does
+    /// what the antag specifier does on the rolled path (components, mind role, briefing) and then the same body
+    /// set-up. It ignores the ewjoemechanics switch, which governs rolls only (O2). The body needs a mind; the
+    /// shipment rule waits for one before promoting.
+    /// </summary>
+    public bool PromoteToEWJoe(EntityUid body, int startingLevel, EWJoeSource source)
+    {
+        if (HasComp<EWJoeComponent>(body) || !_mind.TryGetMind(body, out var mindId, out var mind))
+            return false;
+
+        if (!_proto.TryIndex<AntagSpecifierPrototype>(AntagId, out var specifier))
+        {
+            Log.Error($"Early Warning Joe specifier {AntagId} is missing");
+            return false;
+        }
+
+        // a shipment body's own CQC kit is a subset of the Joe's; the level table grants the full one
+        // and skips components the body already has
+        RemComp<CMUCqcComponent>(body);
+
+        EntityManager.AddComponents(body, specifier.Components, removeExisting: false);
+        _role.MindAddRoles(mindId, specifier.MindRoles, mind, silent: true);
+
+        if (specifier.Briefing is { Text: { } text } briefing
+            && _player.TryGetSessionById(mind.UserId, out var session))
+        {
+            _antag.SendBriefing(session, Loc.GetString(text), briefing.Color, briefing.Sound);
+        }
+
+        SetUpJoe(body, startingLevel, source);
+
+        _adminLogger.Add(LogType.AntagSelection, LogImpact.High,
+            $"Early Warning Joe promoted from a Working Joes shipment at level {startingLevel}: {ToPrettyString(body):joe}");
+        return true;
+    }
+
+    /// <summary>The body set-up every Early Warning Joe gets once its components and mind role are in place.</summary>
+    private void SetUpJoe(EntityUid joe, int level, EWJoeSource source)
+    {
+        // a hijacked shipment body (an admin can make one an Early Warning Joe too) gives up its hijack kit first:
+        // the level table skips components a body already has, and a reset key must not strip the Joe's own kit
+        if (HasComp<CMUHijackedJoeComponent>(joe))
+        {
+            _hijack.ReleaseForPromotion(joe);
+            RemCompDeferred<CMUHijackedJoeComponent>(joe);
         }
 
         var comp = EnsureComp<EWJoeComponent>(joe);
@@ -204,11 +437,15 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
             EnsureComp<CMArmorUserComponent>(joe);
         }
 
-        RemoveCamera((joe, comp));
-        ApplyLevel((joe, comp), 0);
+        // the role exists before ApplyLevel, which records progress on it
+        if (_mind.TryGetMind(joe, out var mindId, out _)
+            && _role.MindHasRole<EWJoeRoleComponent>(mindId, out var role))
+        {
+            role.Value.Comp2.Source = source;
+        }
 
-        _adminLogger.Add(LogType.AntagSelection, LogImpact.High,
-            $"Early Warning Joe selected: {ToPrettyString(joe):joe}");
+        RemoveCamera((joe, comp));
+        ApplyLevel((joe, comp), level);
     }
 
     /// <summary>
@@ -258,7 +495,7 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
     /// </summary>
     private void OnShutdown(Entity<EWJoeComponent> ent, ref ComponentShutdown args)
     {
-        if (TerminatingOrDeleted(ent))
+        if (args.LifeStage >= EntityLifeStage.Terminating)
             return;
 
         var ev = new EWJoeRemovedEvent(ent);
@@ -272,7 +509,8 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         RemComp<GrandMachineTouchedComponent>(ent);
     }
 
-    private bool IsGrandMachineSelected()
+    /// <summary>Whether this round's threat is the Grand Machine, under which the antag stands down (D10).</summary>
+    public bool IsGrandMachineSelected()
     {
         return _auRound.SelectedThreat?.ID == GrandMachineThreatId;
     }
@@ -327,10 +565,81 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         ent.Comp.Level = level;
         Dirty(ent, ent.Comp);
         UpdateSlowdown((ent, ent.Comp));
+        UpdateGripGrants((ent, ent.Comp));
         RecordProgress((ent, ent.Comp));
+        TrySendLineupFax((ent, ent.Comp));
 
         var ev = new EWJoeLevelChangedEvent(ent, oldLevel, level);
         RaiseLocalEvent(ent, ref ev, broadcast: true);
+    }
+
+    /// <summary>Names on the RB-39 line-up besides the Joe's own.</summary>
+    public const int LineupDecoys = 4;
+
+    /// <summary>
+    /// Rebalance RB-39: the level that gives the Joe its CMB wanted record (level 3, the ColonyBounty grant)
+    /// also faxes the marshals a line-up, once per Joe: its name shuffled among up to
+    /// <see cref="LineupDecoys"/> other living humanoids on its map, synthetics (colony synths, Working Joes)
+    /// first, then colonists. Modelled on the RunawaySynth fugitive fax. Returns true when a fax was sent.
+    /// </summary>
+    public bool TrySendLineupFax(Entity<EWJoeComponent> ent)
+    {
+        if (!TryComp(ent, out ColonyBountyComponent? bounty) || HasComp<EWJoeLineupFaxedComponent>(ent))
+            return false;
+
+        EnsureComp<EWJoeLineupFaxedComponent>(ent);
+
+        var mapId = Transform(ent).MapID;
+        var synths = new List<EntityUid>();
+        var others = new List<EntityUid>();
+        var query = EntityQueryEnumerator<HumanoidProfileComponent, MobStateComponent, TransformComponent>();
+        while (query.MoveNext(out var uid, out _, out var mob, out var xform))
+        {
+            if (uid == ent.Owner || xform.MapID != mapId || _mobState.IsDead(uid, mob) || HasComp<EWJoeComponent>(uid))
+                continue;
+
+            if (HasComp<SynthComponent>(uid))
+                synths.Add(uid);
+            else
+                others.Add(uid);
+        }
+
+        _random.Shuffle(synths);
+        _random.Shuffle(others);
+
+        var names = new List<string> { MetaData(ent).EntityName };
+        foreach (var uid in synths.Concat(others))
+        {
+            if (names.Count > LineupDecoys)
+                break;
+
+            names.Add(MetaData(uid).EntityName);
+        }
+
+        _random.Shuffle(names);
+
+        var listText = "";
+        for (var i = 0; i < names.Count; i++)
+            listText += $"  {i + 1}. {names[i]}\n";
+
+        var title = Loc.GetString("cmu-ew-joe-lineup-fax-title");
+        var sent = _wanted.SendFaxToGroup(
+            ColonyCmbFax.MarshalBureauFaxGroup,
+            title,
+            ColonyCmbFax.Build(title,
+                Loc.GetString("cmu-ew-joe-lineup-fax-body", ("bounty", bounty.Bounty)),
+                $"[bold]{Loc.GetString("cmu-ew-joe-lineup-fax-list")}[/bold]\n{listText}\n"),
+            "paper_stamp-cmb",
+            new List<StampDisplayInfo>
+            {
+                new() { StampedColor = Color.FromHex("#b0901b"), StampedName = "CMB" },
+            },
+            ColonyCmbFax.CmbPaperPrototype,
+            "Colony Administrator");
+
+        _adminLogger.Add(LogType.Action, LogImpact.Medium,
+            $"Early Warning Joe {ToPrettyString(ent):joe} reached its wanted level; CMB line-up fax of {names.Count} names sent: {sent}");
+        return sent;
     }
 
     /// <summary>
@@ -412,6 +721,7 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         ent.Comp.Level = level;
         Dirty(ent, ent.Comp);
         UpdateSlowdown((ent, ent.Comp));
+        UpdateGripGrants((ent, ent.Comp));
         RecordProgress((ent, ent.Comp));
 
         var ev = new EWJoeLevelChangedEvent(ent, oldLevel, level);
@@ -516,6 +826,8 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         ent.Comp.OriginalSlowdown = null;
         ent.Comp.AppliedLevel = -1;
 
+        ClearGripGrants(ent);
+
         if (ent.Comp.AddedArmorUser)
         {
             // the armor system adds the same marker on equip and never removes it; keep it while armor is worn
@@ -546,6 +858,34 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
         _movementSpeed.RefreshMovementSpeedModifiers(ent.Owner);
     }
 
+    // N5 (FLOW-02): the Machine Grip itself is the generic CMUMachineGripComponent, granted by the level table at
+    // level 0. Its system owns the grants (the upgrade delay, the escape multiplier, the xeno grab with pull immunity)
+    // and puts the mob's own values back when the component goes (ClearGrants removes it). The Early Warning tables
+    // (GripEscapeMultipliers, XenoGripLevel) drive it by level from here.
+    [Dependency] private Content.Server.CMU14.Combat.Grip.CMUMachineGripSystem _machineGrip = default!;
+
+    /// <summary>
+    /// N5 (FLOW-02) Machine Grip for the Joe's current level: the escape multiplier by level (RB-19), and from
+    /// <see cref="EWJoeComponent.XenoGripLevel"/> the small-caste xeno grab with pull immunity. Does nothing on a Joe
+    /// without the grip.
+    /// </summary>
+    private void UpdateGripGrants(Entity<EWJoeComponent> ent)
+    {
+        var multipliers = ent.Comp.GripEscapeMultipliers;
+        var multiplier = multipliers.Count == 0 ? 1f : multipliers[Math.Clamp(ent.Comp.Level, 0, multipliers.Count - 1)];
+        _machineGrip.SetEscapeMultiplier(ent.Owner, multiplier);
+        _machineGrip.SetXenoGrab(ent.Owner, ent.Comp.Level >= ent.Comp.XenoGripLevel);
+    }
+
+    /// <summary>
+    /// Undoes <see cref="UpdateGripGrants"/> on stand-down. A grip the level table granted is already gone with its
+    /// grants (ClearGrants removed it); a grip the mob carries of its own goes back to its own values.
+    /// </summary>
+    private void ClearGripGrants(Entity<EWJoeComponent> ent)
+    {
+        _machineGrip.RestoreBase(ent.Owner);
+    }
+
     /// <summary>The colony Joe wears an overwatch camera; the antag must not be watched through it (D13).</summary>
     private void RemoveCamera(Entity<EWJoeComponent> ent)
     {
@@ -557,3 +897,7 @@ public sealed partial class EWJoeRuleSystem : GameRuleSystem<EWJoeRuleComponent>
             QueueDel(camera.Value);
     }
 }
+
+/// <summary>Rebalance RB-39: the Joe's CMB line-up fax has gone out; it is sent once per Joe. Server only.</summary>
+[RegisterComponent]
+public sealed partial class EWJoeLineupFaxedComponent : Component;

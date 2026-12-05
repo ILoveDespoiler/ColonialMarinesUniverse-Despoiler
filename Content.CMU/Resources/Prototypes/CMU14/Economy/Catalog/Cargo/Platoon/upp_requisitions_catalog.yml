@@ -1,7 +1,7 @@
 - type: entity
   abstract: false
   id: UPPCargoCatalog
-  parent: [ CMUASRSResearchGoodies, CMUASRSBotanyGoodies, CMUASRSAtmosGoodies, CMUASRSManpad, CMUASRSAntiArmor, CMUASRSJeepKits ]
+  parent: [ CMUASRSInstruments, CMUASRSResearchGoodies, CMUASRSBotanyGoodies, CMUASRSAtmosGoodies, CMUASRSManpad, CMUASRSAntiArmor, CMUASRSJeepKits ]
   components:
   - type: RequisitionsComputer
     categories:
@@ -39,10 +39,6 @@
         crate: RMCCrateInflatableBarriers
       - cost: 250
         crate: RMCCrateReplacementLights
-      - cost: 1500
-        crate: RMCCratePacmanParts
-      - cost: 3000
-        crate: RMCCrateSuperPacmanParts
       - cost: 500
         crate: RMCCrateFlashlights
       - cost: 750
@@ -65,6 +61,21 @@
         crate: CMUCrateGasMaskFilter
       - cost: 1000
         crate: RMCCrateFoldingBarricades
+    # CMU14 (ARCH-04): every machine board, and every crate that only holds one, is sold here.
+    - name: Machine Boards
+      entries:
+      - cost: 60
+        crate: CMUChemSynthesizerMachineCircuitboard
+      - cost: 35
+        crate: CMUTrayArmHarvesterMachineCircuitboard
+      - cost: 35
+        crate: CMUTrayArmPlanterMachineCircuitboard
+      - cost: 40
+        crate: SeedExtractorMachineCircuitboard
+      - cost: 1500
+        crate: RMCCratePacmanParts
+      - cost: 3000
+        crate: RMCCrateSuperPacmanParts
     - name: Explosives
       entries:
       - cost: 900
@@ -103,6 +114,10 @@
         crate: RMCCrateExplosiveClaymoreMine
       - cost: 1500
         crate: RMCCrateM6HBruteRockets
+      - cost: 1200
+        crate: CMUCrateGrenadesTearGas
+      - cost: 1300
+        crate: CMUCrateGrenadesTearGasAirburst
     - name: Food
       entries:
       - cost: 100
@@ -198,24 +213,23 @@
     - name: Vehicle Ammo
       entries:
       - cost: 1900
-        crate: CMUCrateVehicleAmmoLTBCannonMixed
+        crate: CMUCrateVehicleAmmoLTBCannonAPFSDS_UPP
+        maxStock: 2
+      - cost: 1900
+        crate: CMUCrateVehicleAmmoLTBCannonQK_UPP
+        maxStock: 2
+      - cost: 1900
+        crate: CMUCrateVehicleAmmoLTBCannonHEAT_UPP
         maxStock: 2
         stockReplenishDelay: 300
       - cost: 1900
-        crate: CMUCrateVehicleAmmoLTBCannonAPFSDS
+        crate: CMUCrateVehicleAmmoLTBCannonHE_UPP
         maxStock: 2
       - cost: 1900
-        crate: CMUCrateVehicleAmmoLTBCannonHEAT
-        maxStock: 2
-        stockReplenishDelay: 300
-      - cost: 1900
-        crate: CMUCrateVehicleAmmoLTBCannonHE
+        crate: CMUCrateVehicleAmmoLTBCannonCanister_UPP
         maxStock: 2
       - cost: 1900
-        crate: CMUCrateVehicleAmmoLTBCannonCanister
-        maxStock: 2
-      - cost: 1900
-        crate: CMUCrateVehicleAmmoLTBCannonNapalm
+        crate: CMUCrateVehicleAmmoLTBCannonNapalm_UPP
         maxStock: 2
       - cost: 1800
         crate: RMCCrateVehicleAmmoLTAAAP
@@ -246,11 +260,11 @@
         maxStock: 2
         stockReplenishDelay: 300
       - cost: 1025
-        crate: CMUCrateVehicleAmmoCupolaMixed
+        crate: CMUCrateVehicleAmmoCupolaMixed_UPP
         maxStock: 2
         stockReplenishDelay: 300
       - cost: 1050
-        crate: CMUCrateVehicleAmmoCupolaTracer
+        crate: CMUCrateVehicleAmmoCupolaTracer_UPP
         maxStock: 2
         stockReplenishDelay: 300
       - cost: 1200
@@ -272,116 +286,116 @@
 
     - name: Vehicle Armaments M
       entries:
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartMinigunUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartRailgunUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartHumveeCannon
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartHumveeLauncher
         maxStock: 2
         stockReplenishDelay: 300
 
     - name: Vehicle Armaments A
       entries:
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartAuxHJ35T
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartAuxT60P3M
         maxStock: 2
         stockReplenishDelay: 300
 
     - name: Vehicle Main Modules
       entries:
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartTreads
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 5000
+      - cost: 10000
         crate: CMUCrateVehiclePartTreadsReinforced
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartWheelHumvee
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartWheelAPCUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartArmorBallistic
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartArmorConcussive
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartArmorCaustic
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartArmorPaladin
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 1900
+      - cost: 3800
         crate: CMUCrateVehiclePartArmorReactiveUPP
         maxStock: 2
         stockReplenishDelay: 300
 
     - name: Vehicle Aux Modules
       entries:
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportWarningArrayUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportOverdriveUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportSmokeUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportFlareUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportArtilleryUPP
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportSnowPlow
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportSnowPlowHumvee
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportOverlightHumvee
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportFlareAPC
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportCommsRelayAPC
         maxStock: 2
         stockReplenishDelay: 300
-      - cost: 2500
+      - cost: 5000
         crate: CMUCrateVehiclePartSupportFreightStorageAPC
         maxStock: 2
         stockReplenishDelay: 300
@@ -497,6 +511,13 @@
         crate: RMCCrateBoxShellsShotgunFlechette
       - cost: 300
         crate: RMCCrateBoxShellsShotgunBuckshot
+      # CMU14: UPP heavy (8 gauge) shell boxes, 80 shells each
+      - cost: 300
+        crate: CMUCrateBoxShellsHeavySlugs
+      - cost: 300
+        crate: CMUCrateBoxShellsHeavyFlechette
+      - cost: 300
+        crate: CMUCrateBoxShellsHeavyBuckshot
       - cost: 200
         crate: AU14CrateHJRA12ATRocket
       - cost: 200

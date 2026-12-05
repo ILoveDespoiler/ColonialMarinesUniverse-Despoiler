@@ -168,7 +168,10 @@ public sealed partial class QueenEyeSystem : EntitySystem
         if (ent.Comp.Eye is not { } eye)
             return;
 
-        RemCompDeferred<XenoWatchingComponent>(eye);
+        // CMU14: RemCompDeferred<XenoWatchingComponent>(eye);
+        _xenoWatch.ClearEyeWatch(eye);
+        if (!TerminatingOrDeleted(eye))
+            _eye.SetTarget(ent, eye);
     }
 
     private void OnQueenEyeOvipositorChanged(Entity<QueenEyeActionComponent> ent, ref XenoOvipositorChangedEvent args)
@@ -535,8 +538,7 @@ public sealed partial class QueenEyeSystem : EntitySystem
 
     public bool CanSeeTarget(Entity<QueenEyeActionComponent?> queen, EntityCoordinates target)
     {
-        if (!Resolve(queen, ref queen.Comp, false) ||
-            queen.Comp.Eye == null)
+        if (!IsMovingRemoteEye(queen.Owner)) // CMU14: applies to both remote-eye forms
         {
             return false;
         }

@@ -1,7 +1,9 @@
 using System.Linq;
 using Content.Server.CMU14.Ops.ThirdParty;
+using Content.Server.CMU14.Round;
 using Content.Server.CMU14.WorldMarket; // RUMC: the world map
 using Content.Server.Chat.Systems;
+using Content.Server.GameTicking;
 using Content.Server.Popups;
 using Content.Server.Radio;
 using Content.Server.Radio.EntitySystems;
@@ -35,6 +37,7 @@ public sealed partial class AmbassadorConsoleSystem : EntitySystem
     [Dependency] private StackSystem _stack = default!;
     [Dependency] private IPrototypeManager _proto = default!;
     [Dependency] private ThirdPartySystem _thirdParty = default!;
+    [Dependency] private GameTicker _ticker = default!;
     [Dependency] private ChatSystem _chat = default!;
     [Dependency] private RadioSystem _radio = default!;
     [Dependency] private IRobustRandom _random = default!;
@@ -302,6 +305,53 @@ public sealed partial class AmbassadorConsoleSystem : EntitySystem
         var ambQ = EntityQueryEnumerator<AmbassadorConsoleComponent>();
         while (ambQ.MoveNext(out _, out var a)) { if (a.CommsJamActive) return true; }
         return false;
+    }
+
+    /// <summary>
+    ///     Every faction with an ambassador console on the map.
+    /// </summary>
+    public IEnumerable<string> GetFactions()
+    {
+        var factions = new HashSet<string>();
+        var query = EntityQueryEnumerator<AmbassadorConsoleComponent>();
+        while (query.MoveNext(out _, out var comp))
+        {
+            factions.Add(comp.FactionName);
+        }
+
+        return factions;
+    }
+
+    public float GetFactionBudget(string faction)
+    {
+        var query = EntityQueryEnumerator<AmbassadorConsoleComponent>();
+        while (query.MoveNext(out _, out var comp))
+        {
+            if (comp.FactionName == faction)
+                return comp.Budget;
+        }
+
+        return 0f;
+    }
+
+    /// <summary>
+    ///     Changes a faction's shared budget on all of its consoles.
+    /// </summary>
+    public void AdjustFactionBudget(string faction, float amount)
+    {
+        AmbassadorConsoleComponent? source = null;
+        var query = EntityQueryEnumerator<AmbassadorConsoleComponent>();
+        while (query.MoveNext(out _, out var comp))
+        {
+            if (comp.FactionName != faction)
+                continue;
+
+            comp.Budget += amount;
+            source ??= comp;
+        }
+
+        if (source != null)
+            RefreshFactionUi(source);
     }
 
     public float GetSubmissionMultiplier()
@@ -613,7 +663,8 @@ public sealed partial class AmbassadorConsoleSystem : EntitySystem
         var thirdParties = new Dictionary<string, (string DisplayName, float Cost)>();
         foreach (var (id, cost) in comp.CallableParties)
         {
-            if (_proto.TryIndex<ThirdPartyPrototype>(id, out var proto))
+            if (_proto.TryIndex<ThirdPartyPrototype>(id, out var proto) &&
+                !AuRoundSelectionRules.IsBlacklistedForGamemode(proto, _ticker.CurrentPreset?.ID))
             {
                 var displayName = proto.DisplayName ?? proto.ID;
                 thirdParties[id] = (displayName, cost);
@@ -670,6 +721,7 @@ public sealed partial class AmbassadorConsoleSystem : EntitySystem
         if (_timing.CurTime < comp.NextCallInAt) return;
         if (comp.Budget < cost) return;
         if (!_proto.TryIndex<ThirdPartyPrototype>(msg.ThirdPartyId, out var partyProto)) return;
+        if (AuRoundSelectionRules.IsBlacklistedForGamemode(partyProto, _ticker.CurrentPreset?.ID)) return;
         if (!_proto.TryIndex(partyProto.PartySpawn, out var spawnProto)) return;
         _thirdParty.SpawnThirdParty(partyProto, spawnProto, false, caller: new ThirdPartyCaller(Name(msg.Actor), comp.FactionName, comp.Languages, msg.Actor, uid));
 

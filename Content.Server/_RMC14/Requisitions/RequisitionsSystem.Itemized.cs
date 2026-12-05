@@ -114,6 +114,9 @@ public sealed partial class RequisitionsSystem
     private bool TryGetDeterministicManifest(RequisitionsEntry entry, out Dictionary<EntProtoId, int> manifest)
     {
         manifest = new Dictionary<EntProtoId, int>();
+        // CMU14: free supply shipments must be delivered intact.
+        if (entry.Crate == IndustryOreShipment || entry.Crate == IndustryOilShipment)
+            return false;
         if (entry.RoundLimit > 0) // CMU14: round-limited kits must remain whole crates.
             return false;
         if (!_prototypeManager.TryIndex<EntityPrototype>(entry.Crate, out var cratePrototype))
@@ -508,6 +511,7 @@ public sealed partial class RequisitionsSystem
         }
 
         account.Balance -= (int) totalCost;
+        CMUNotifyBalanceChanged(account); // CMU14
         Dirty(computer.Comp.Account.Value, account);
         // cmu edit start: who bought each shipment, for the colony firearm registry
         var firstShipment = elevator.Comp.Orders.Count;
@@ -547,9 +551,12 @@ public sealed partial class RequisitionsSystem
         IEnumerable<(RequisitionsItemEntry Item, int Amount)> requests)
     {
         var plan = RequisitionsPackingPlan.Build(requests, computer.ItemShipmentWeightLimit);
+        // CMU14: the return allowance is based on the price of the items in each physical shipment.
+        var costs = requests.ToDictionary(line => line.Item.Prototype, line => line.Item.Cost);
         var shipments = plan.Crates.Select(crate => new RequisitionsEntry
         {
             Crate = computer.ItemShipmentCrate,
+            Cost = crate.Items.Sum(id => costs[id]), // CMU14
             Entities = new List<EntProtoId>(crate.Items),
             PackedWeight = crate.Weight,
         }).ToList();
@@ -557,6 +564,7 @@ public sealed partial class RequisitionsSystem
         shipments.AddRange(plan.Loose.Select(item => new RequisitionsEntry
         {
             Crate = item.Prototype,
+            Cost = costs[item.Prototype], // CMU14
             PackedWeight = item.Weight,
         }));
         return shipments;

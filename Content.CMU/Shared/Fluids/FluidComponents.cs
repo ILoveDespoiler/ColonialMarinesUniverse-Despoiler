@@ -24,6 +24,9 @@ public sealed partial class FluidTankComponent : Component
     [DataField, AutoNetworkedField]
     public Dictionary<string, float> Contents = new();
 
+    // Server-side revision for consumers waiting on a change in quantity or composition.
+    public uint ContentsRevision;
+
     public float Total
     {
         get
@@ -114,6 +117,10 @@ public sealed partial class FluidPort
     // The reagent the port is for; null for any liquid.
     [DataField]
     public string? Kind;
+
+    // An alternate grade accepted by a filtered inlet. Both grades share its limit.
+    [DataField]
+    public string? AlternateInputKind;
 
     // An output port gives the machine's fluid to the pipe, an input port takes it from the pipe.
     [DataField]
